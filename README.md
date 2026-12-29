@@ -8,7 +8,7 @@
   <a href="https://github.com/a7ex-turcan/rtfm/actions/workflows/ci.yml"><img src="https://github.com/a7ex-turcan/rtfm/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
   <a href="https://www.nuget.org/packages/Rtfm.Cli"><img src="https://img.shields.io/nuget/v/Rtfm.Cli?logo=nuget&label=Rtfm.Cli" alt="Rtfm.Cli on NuGet"></a>
   <a href="https://www.nuget.org/packages/Rtfm.Mcp"><img src="https://img.shields.io/nuget/v/Rtfm.Mcp?logo=nuget&label=Rtfm.Mcp" alt="Rtfm.Mcp on NuGet"></a>
-  <img src="https://img.shields.io/badge/version-1.14.0-FF8C00" alt="version 1.14.0">
+  <img src="https://img.shields.io/badge/version-1.14.1-FF8C00" alt="version 1.14.1">
   <img src="https://img.shields.io/badge/.NET-10-512BD4" alt=".NET 10">
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-informational" alt="cross-platform">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license">
@@ -545,7 +545,8 @@ links to other pages are followed breadth-first up to `--depth`, bounded by
 page keeps its own headings, so it chunks with sensible breadcrumbs and carries
 its version author and date. **Page comments are indexed too** — both footer
 (general) and inline; an inline comment carries the highlighted passage it
-annotates, so searching for that passage's topic finds the discussion. The pages
+annotates, so searching for that passage's topic finds the discussion. Replies
+are included. The pages
 are now searchable like your other docs, including from your LLM client via
 `search_docs`.
 
@@ -556,6 +557,9 @@ are now searchable like your other docs, including from your LLM client via
 rtfm confluence watch --project myproject            # runs until Ctrl+C
 rtfm confluence watch --project myproject --once     # a single poll (e.g. from cron)
 ```
+
+`--once` exits with code 1 if anything could not be brought up to date, so a
+scheduled job can tell.
 
 > **Note.** `watch` detects **page edits** (it polls each page's version number).
 > Adding a *comment* doesn't change the page version, so a comment-only change

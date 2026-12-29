@@ -1,4 +1,8 @@
 using System.Text.Json;
+using Rtfm.Core.AzureDevOps;
+using Rtfm.Core.Confluence;
+using Rtfm.Core.Indexing;
+using Rtfm.Core.Jira;
 using Rtfm.Core.Notes;
 using Rtfm.Core.Search;
 
@@ -50,6 +54,32 @@ public class NotesTests
         Assert.NotEqual(id, NotesStore.DeterministicId("billing", "The default role is super-admin.", "d:/docs/rbac.doc"));
         Assert.NotEqual(id, NotesStore.DeterministicId("pam", "The default role is admin.", "d:/docs/rbac.doc"));
         Assert.NotEqual(id, NotesStore.DeterministicId("pam", "The default role is super-admin.", null));
+    }
+
+    [Theory]
+    [InlineData("confluence://6598099635", "confluence://6598099635")]
+    [InlineData(" Confluence://6598099635 ", "confluence://6598099635")]
+    [InlineData("jira://AEXP-21", "jira://AEXP-21")]
+    [InlineData("jira://aexp-21", "jira://AEXP-21")]
+    [InlineData("ado://Contoso/4512", "ado://contoso/4512")]
+    [InlineData("https://example.com/A", "https://example.com/A")]
+    public void Anchors_to_connector_documents_keep_the_key_the_index_uses(string given, string stored)
+        => Assert.Equal(stored, NotesStore.CanonicalAnchor(given));
+
+    [Fact]
+    public void Anchors_to_connector_documents_match_the_builders_that_index_them()
+    {
+        Assert.Equal(JiraSource.Key("aexp-21"), NotesStore.CanonicalAnchor(JiraSource.Key("aexp-21")));
+        Assert.Equal(ConfluenceSource.Key("42"), NotesStore.CanonicalAnchor(ConfluenceSource.Key("42")));
+        Assert.Equal(AdoSource.Key("Contoso", 7), NotesStore.CanonicalAnchor(AdoSource.Key("Contoso", 7)));
+    }
+
+    [Fact]
+    public void Anchors_to_files_are_still_normalized_and_blank_means_unanchored()
+    {
+        Assert.Equal(PathNormalizer.Normalize("docs/Sub/File.DOC"), NotesStore.CanonicalAnchor("docs/Sub/File.DOC"));
+        Assert.Null(NotesStore.CanonicalAnchor("  "));
+        Assert.Null(NotesStore.CanonicalAnchor(null));
     }
 
     [Fact]

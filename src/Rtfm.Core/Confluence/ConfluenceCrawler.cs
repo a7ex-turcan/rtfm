@@ -137,6 +137,7 @@ public sealed class ConfluenceCrawler(ConfluenceClient client, ConfluenceDocumen
 
         var nodes = new List<ConfluenceCrawlNode>();
         var skipped = new List<string>();
+        var commentFailures = new List<(string PageId, string Reason)>();
         var budgetHit = false;
 
         while (queue.Count > 0)
@@ -169,7 +170,14 @@ public sealed class ConfluenceCrawler(ConfluenceClient client, ConfluenceDocumen
                 continue;
             }
 
-            var comments = await client.FetchCommentsAsync(page.Id, cancellationToken).ConfigureAwait(false);
+            var comments = await client.FetchCommentsAsync(
+                page.Id,
+                reason =>
+                {
+                    commentFailures.Add((page.Id, reason));
+                    log?.Invoke(reason);
+                },
+                cancellationToken).ConfigureAwait(false);
             var rendered = renderer.Render(page, comments, baseUrl, pulledAt);
             nodes.Add(new ConfluenceCrawlNode(page.Id, depth, page, rendered));
             log?.Invoke($"pulled {page.Id} \"{page.Title}\" (depth {depth}, {comments.Count} comment(s))");
@@ -184,6 +192,15 @@ public sealed class ConfluenceCrawler(ConfluenceClient client, ConfluenceDocumen
                     }
                 }
             }
+        }
+
+        // One warning for the run, not one per page: when the comment read breaks
+        // it breaks for every page, and a 400-page crawl would bury the summary.
+        if (commentFailures.Count > 0)
+        {
+            var ids = commentFailures.Select(f => f.PageId).Distinct(StringComparer.Ordinal).ToList();
+            Warn($"comments are missing or incomplete on {ids.Count} page(s) "
+                + $"({string.Join(", ", ids.Take(5))}{(ids.Count > 5 ? ", …" : "")}). First failure: {commentFailures[0].Reason}");
         }
 
         var dropped = Math.Max(0, visited.Count - nodes.Count - skipped.Count);

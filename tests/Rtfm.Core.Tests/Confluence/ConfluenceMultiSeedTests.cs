@@ -110,26 +110,32 @@ public class ConfluenceMultiSeedTests
             var path = uri.AbsolutePath;
             string body;
 
-            if (path.Contains("/content/search", StringComparison.Ordinal))
+            // Like the live server: the single-content endpoints are gone.
+            if (!path.EndsWith("/content/search", StringComparison.Ordinal))
             {
-                var cql = HttpUtility.ParseQueryString(uri.Query)["cql"] ?? string.Empty;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Gone) { Content = new StringContent("{}") });
+            }
+
+            var cql = HttpUtility.ParseQueryString(uri.Query)["cql"] ?? string.Empty;
+            if (cql.Contains("space = ", StringComparison.Ordinal))
+            {
                 var key = Spaces.Keys.FirstOrDefault(k => cql.Contains($"space = \"{k}\"", StringComparison.OrdinalIgnoreCase));
                 var ids = key is null ? [] : Spaces[key];
                 var results = string.Join(",", ids.Select(id => $"{{\"id\":\"{id}\",\"title\":\"Page {id}\"}}"));
                 body = $"{{\"results\":[{results}],\"_links\":{{}}}}";
             }
-            else if (path.Contains("/child/comment", StringComparison.Ordinal))
+            else if (cql.StartsWith("type = comment", StringComparison.Ordinal))
             {
                 body = "{\"results\":[]}";
             }
             else
             {
-                var id = path[(path.IndexOf("/content/", StringComparison.Ordinal) + "/content/".Length)..];
+                var id = cql["id = ".Length..];
                 PageFetches.Add(id);
                 body =
-                    "{\"id\":\"" + id + "\",\"title\":\"Page " + id + "\",\"type\":\"page\",\"space\":{\"key\":\"SP\"},"
+                    "{\"results\":[{\"id\":\"" + id + "\",\"title\":\"Page " + id + "\",\"type\":\"page\",\"space\":{\"key\":\"SP\"},"
                     + "\"version\":{\"number\":1,\"when\":\"2026-08-01T00:00:00.000Z\"},\"ancestors\":[],"
-                    + "\"body\":{\"view\":{\"value\":\"<p>body</p>\"}}}";
+                    + "\"body\":{\"view\":{\"value\":\"<p>body</p>\"}}}]}";
             }
 
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) });

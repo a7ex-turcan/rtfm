@@ -1,7 +1,11 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Rtfm.Core.AzureDevOps;
+using Rtfm.Core.Confluence;
 using Rtfm.Core.Embeddings;
+using Rtfm.Core.Indexing;
+using Rtfm.Core.Jira;
 using Rtfm.Core.OpenSearch;
 
 namespace Rtfm.Core.Notes;
@@ -56,7 +60,7 @@ public sealed class NotesStore(OpenSearchGateway gateway, ITextEmbedder? embedde
         await EnsureIndexAsync(cancellationToken).ConfigureAwait(false);
 
         var trimmedText = text.Trim();
-        var normalizedTarget = string.IsNullOrWhiteSpace(targetPath) ? null : Indexing.PathNormalizer.Normalize(targetPath);
+        var normalizedTarget = CanonicalAnchor(targetPath);
 
         var note = new Note(
             Id: DeterministicId(project, trimmedText, normalizedTarget),
@@ -189,6 +193,40 @@ public sealed class NotesStore(OpenSearchGateway gateway, ITextEmbedder? embedde
 
         var json = await gateway.SearchAsync(NotesIndex.Name, body, cancellationToken: cancellationToken).ConfigureAwait(false);
         return ParseNotes(json).Notes;
+    }
+
+    /// <summary>
+    /// The anchor as the documents index spells it, so <see cref="FindAnchoredAsync"/>'s
+    /// exact match holds. A file path goes through <see cref="PathNormalizer"/>; a
+    /// connector key (<c>jira://</c>, <c>confluence://</c>, <c>ado://</c>) must not
+    /// (§2.16): <c>Path.GetFullPath</c> turned <c>confluence://42</c> into
+    /// <c>d:/wherever/confluence:/42</c>, which no document has, so those notes were
+    /// stored but never shown. Any other URI is kept as given. Internal for tests.
+    /// </summary>
+    internal static string? CanonicalAnchor(string? targetPath)
+    {
+        if (string.IsNullOrWhiteSpace(targetPath))
+        {
+            return null;
+        }
+
+        var target = targetPath.Trim();
+        if (JiraSource.IsJiraKey(target))
+        {
+            return JiraSource.Key(target[JiraSource.Scheme.Length..]);
+        }
+
+        if (ConfluenceSource.IsConfluenceKey(target))
+        {
+            return ConfluenceSource.Key(target[ConfluenceSource.Scheme.Length..]);
+        }
+
+        if (AdoSource.IsAdoKey(target))
+        {
+            return target.ToLowerInvariant();
+        }
+
+        return target.Contains("://", StringComparison.Ordinal) ? target : PathNormalizer.Normalize(target);
     }
 
     /// <summary>Same inputs → same id, so re-adding is an upsert. Internal for tests.</summary>

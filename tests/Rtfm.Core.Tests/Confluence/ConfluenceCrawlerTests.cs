@@ -1,4 +1,5 @@
 using System.Net;
+using System.Web;
 using Rtfm.Core.Confluence;
 
 namespace Rtfm.Core.Tests.Confluence;
@@ -82,23 +83,34 @@ public class ConfluenceCrawlerTests
             var path = request.RequestUri!.AbsolutePath;
             string body;
 
-            if (path.Contains("/content/search", StringComparison.Ordinal))
+            // Like the live server: the single-content endpoints are gone.
+            if (!path.EndsWith("/content/search", StringComparison.Ordinal))
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Gone) { Content = new StringContent("{}") });
+            }
+
+            var cql = HttpUtility.ParseQueryString(request.RequestUri.Query)["cql"] ?? string.Empty;
+            if (cql.StartsWith("type = comment", StringComparison.Ordinal))
+            {
+                body = "{\"results\":[]}";
+            }
+            else if (!cql.StartsWith("id = ", StringComparison.Ordinal) || cql.Contains(" OR ", StringComparison.OrdinalIgnoreCase))
             {
                 // Scope for the page seed: 1 + its subtree 2,3.
                 body = "{\"results\":[{\"id\":\"1\",\"title\":\"One\"},{\"id\":\"2\",\"title\":\"Two\"},{\"id\":\"3\",\"title\":\"Three\"}],\"size\":3}";
             }
             else
             {
-                var id = path[(path.IndexOf("/content/", StringComparison.Ordinal) + "/content/".Length)..];
+                var id = cql["id = ".Length..];
                 if (!Pages.TryGetValue(id, out var p))
                 {
-                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new StringContent("{}") });
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"results\":[]}") });
                 }
 
                 body =
-                    "{\"id\":\"" + id + "\",\"title\":\"Page " + id + "\",\"type\":\"" + p.Type
+                    "{\"results\":[{\"id\":\"" + id + "\",\"title\":\"Page " + id + "\",\"type\":\"" + p.Type
                     + "\",\"space\":{\"key\":\"SP\"},\"version\":{\"number\":1,\"when\":\"2026-07-01T00:00:00.000Z\"},\"ancestors\":[],"
-                    + "\"children\":{\"page\":{\"results\":[]}},\"body\":{\"view\":{\"value\":\"" + p.Body + "\"}}}";
+                    + "\"children\":{\"page\":{\"results\":[]}},\"body\":{\"view\":{\"value\":\"" + p.Body + "\"}}}]}";
             }
 
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) });
