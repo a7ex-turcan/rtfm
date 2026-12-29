@@ -484,10 +484,12 @@ internal static class ConfluenceCommand
 
             while (!cts.IsCancellationRequested)
             {
-                await PollOnceAsync(client, renderer, ingestor, config, project, cts.Token).ConfigureAwait(false);
+                var upToDate = await PollOnceAsync(client, renderer, ingestor, config, project, cts.Token).ConfigureAwait(false);
                 if (once)
                 {
-                    break;
+                    // A scripted `--once` has only the exit code to go by; 0 must
+                    // mean the monitored pages really were brought up to date.
+                    return upToDate ? 0 : 1;
                 }
 
                 try
@@ -500,11 +502,7 @@ internal static class ConfluenceCommand
                 }
             }
 
-            if (!once)
-            {
-                Console.Error.WriteLine("Stopped.");
-            }
-
+            Console.Error.WriteLine("Stopped.");
             return 0;
         }
         catch (OperationCanceledException)
@@ -524,22 +522,28 @@ internal static class ConfluenceCommand
         }
     }
 
-    private static async Task PollOnceAsync(
+    /// <summary>
+    /// One poll cycle. False when something could not be brought up to date: the
+    /// version check was incomplete, a changed page could not be re-pulled, or its
+    /// comments could not be read.
+    /// </summary>
+    private static async Task<bool> PollOnceAsync(
         ConfluenceClient client, ConfluenceDocumentRenderer renderer, DocumentIngestor ingestor, ConfluenceConfig config, string project, CancellationToken cancellationToken)
     {
         // Reload each poll so a concurrent `rtfm confluence index` is picked up.
         var monitor = ConfluenceMonitorStore.Load(project);
         if (monitor.Count == 0)
         {
-            return;
+            return true;
         }
 
+        var upToDate = true;
         var now = DateTimeOffset.UtcNow;
         var stamp = now.ToLocalTime().ToString("HH:mm:ss");
 
         var versions = await client.FetchVersionsAsync(
             monitor.Pages.Keys.ToList(),
-            warn: msg => Ui.Err.MarkupLine($"[yellow]{stamp}[/]  {Ui.E(msg)}"),
+            warn: Warn,
             cancellationToken).ConfigureAwait(false);
         var changed = monitor.SelectChanged(versions);
 
@@ -547,8 +551,10 @@ internal static class ConfluenceCommand
         {
             monitor.LastPolledAt = now;
             ConfluenceMonitorStore.Save(project, monitor);
-            Ui.Err.MarkupLine($"[dim]{stamp}  polled {monitor.Count} page(s) — no changes.[/]");
-            return;
+            Ui.Err.MarkupLine(upToDate
+                ? $"[dim]{stamp}  polled {monitor.Count} page(s) — no changes.[/]"
+                : $"[yellow]{stamp}[/]  no changes seen, but the check was incomplete.");
+            return upToDate;
         }
 
         var reindexed = 0;
@@ -570,7 +576,7 @@ internal static class ConfluenceCommand
 
                 var comments = await client.FetchCommentsAsync(
                     page.Id,
-                    message => Ui.Err.MarkupLine($"[yellow]{stamp}[/]  {Ui.E(message)}"),
+                    Warn,
                     cancellationToken).ConfigureAwait(false);
                 var rendered = renderer.Render(page, comments, config.BaseUrl, now);
                 var n = await ingestor.IngestDocumentAsync(
@@ -582,14 +588,21 @@ internal static class ConfluenceCommand
             }
             catch (ConfluenceException ex)
             {
-                Ui.Err.MarkupLine($"[yellow]{stamp}[/]  {Ui.E(id)} changed but could not re-pull: {Ui.E(ex.Message)}");
+                Warn($"{id} changed but could not re-pull: {ex.Message}");
             }
         }
 
         await ingestor.RefreshAsync(cancellationToken).ConfigureAwait(false);
         monitor.LastPolledAt = now;
         ConfluenceMonitorStore.Save(project, monitor);
-        Ui.Err.MarkupLine($"[green]{stamp}[/]  {reindexed}/{changed.Count} changed page(s) re-indexed [dim]→ {totalChunks} chunks[/].");
+        Ui.Err.MarkupLine($"[{(upToDate ? "green" : "yellow")}]{stamp}[/]  {reindexed}/{changed.Count} changed page(s) re-indexed [dim]→ {totalChunks} chunks[/].");
+        return upToDate;
+
+        void Warn(string message)
+        {
+            upToDate = false;
+            Ui.Err.MarkupLine($"[yellow]{stamp}[/]  {Ui.E(message)}");
+        }
     }
 
     private static async Task<int> PurgeAsync(string[] args)

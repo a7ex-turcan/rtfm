@@ -645,6 +645,15 @@ tracker of tickets.
   instead of passing as complete (§5) — `ConfluenceCrawlResult.Warnings`, the
   `JiraCrawlResult.Warnings` pattern. Pinned by `ConfluencePaginationTests`,
   whose stub reproduces the server's ignore-`start` behaviour.
+- **Pages and comments are read through search too.** On 2026-12-29 the v1
+  single-content endpoints (`/rest/api/content/{id}` and its `/child/comment`)
+  answered `410 Gone`, "This deprecated endpoint has been removed", so 1.14.0
+  could not pull a page. `/rest/api/content/search` still answers and returns the
+  same shape for the same `expand`, so a page is `id = X` and its comments are
+  `type = comment AND container = X ORDER BY created asc` (unordered without the
+  clause; replies included). If v1 search is ever withdrawn as well, the way out
+  is the v2 API, which needs a call per expansion. `ConfluenceRemovedEndpointsTests`
+  answers 410 on every path but search, as the live server does.
 - **Change detection uses `version.number`, not a timestamp.** Confluence bumps
   a monotonic integer `version.number` on every edit, a cleaner signal than the
   `updated` clock Jira had to use; the monitor stores it and re-indexes when the
@@ -2190,7 +2199,7 @@ pending at release.
 *Post-phase enhancement (1.8.0) — page comments.* Confluence comments are a
 separate `comment` content type, so the page fetch never saw them; now
 `ConfluenceClient.FetchCommentsAsync` pulls each page's comments
-(`/content/{id}/child/comment`, paginated, capped at 200/page) — **both footer
+(through CQL search since 1.14.1, §2.17; capped at 200/page) — **both footer
 (general) and inline** — and the renderer appends them as `##` sections so each
 becomes its own retrievable chunk (the Jira per-comment pattern). An **inline
 comment carries the highlighted passage it annotates** (`extensions
@@ -2200,13 +2209,22 @@ from `history.createdBy`/`createdDate`; comment bodies reuse the shared tail wit
 the leading-`#` escape. Fetched on every crawl and every watch re-index (one
 extra GET per page — comments are worth it). Verified live: ADR-016's page →
 23 chunks, and a question asked *only* in an inline comment answers #1 (1.00)
-under `… > Inline comment by <author>`. **Two known limits, documented:** (1)
+under `… > Inline comment by <author>`. **One known limit, documented:**
 `watch` polls page `version.number`, which a **comment does not bump**, so a
 comment-only change isn't detected until the page body next changes or a fresh
 `index` — surfacing comment edits would need per-page comment-state tracking, a
-follow-up; (2) only **top-level** comments are pulled, not replies-to-comments
-(another `/child/comment` level down) — deferred as most value is top-level.
+follow-up. (Replies were a second limit until 1.14.1, which pulls them as well.)
 267 tests (2 new).
+
+*Post-phase fix (1.14.1): removed v1 endpoints, and failures that looked like
+success.* The endpoint change is §2.17. `watch --once` used to exit 0 after
+re-pulling 0 of 7 changed pages; it now exits 1 when the version check was
+incomplete, a changed page could not be re-pulled, or its comments could not be
+read. A crawl's comment failures land in `ConfluenceCrawlResult.Warnings` as one
+line for the run. `jira watch --once` and `ado watch --once` still always exit 0.
+The same release fixed note anchors on connector documents:
+`NotesStore.CanonicalAnchor` keeps `jira://`, `confluence://` and `ado://` keys
+away from `PathNormalizer`, which had made them unmatchable since Phase 25.
 
 *Post-phase fix — scope enumeration stopped at 100 pages.* Any space/subtree
 seed larger than one API page indexed only its **first 100** pages, silently:

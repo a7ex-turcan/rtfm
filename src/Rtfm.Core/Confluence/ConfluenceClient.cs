@@ -351,6 +351,8 @@ public sealed partial class ConfluenceClient : IDisposable
     /// are additive, never a reason to fail the page, so a failure returns what was
     /// gathered, but it is reported through <paramref name="warn"/>: the removed
     /// <c>/child/comment</c> endpoint used to drop every comment without a word.
+    /// Oldest first, asked for explicitly: search returns comments in no useful
+    /// order otherwise, and the rendered page should read as the thread did.
     /// </summary>
     public async Task<IReadOnlyList<ConfluenceComment>> FetchCommentsAsync(
         string pageId,
@@ -359,7 +361,7 @@ public sealed partial class ConfluenceClient : IDisposable
     {
         var id = pageId.Trim();
         var found = await SearchByCursorAsync<ValueTuple<ConfluenceComment>>(
-            $"rest/api/content/search?cql={Uri.EscapeDataString($"type = comment AND container = {id}")}&expand={CommentExpand}&limit=100",
+            $"rest/api/content/search?cql={Uri.EscapeDataString($"type = comment AND container = {id} ORDER BY created asc")}&expand={CommentExpand}&limit=100",
             MaxCommentsPerPage,
             item => new ValueTuple<ConfluenceComment>(ParseComment(item)),
             warn is null ? null : message => warn($"comments of page {id}: {message}"),

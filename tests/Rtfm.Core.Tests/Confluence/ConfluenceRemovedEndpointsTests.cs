@@ -71,9 +71,30 @@ public class ConfluenceRemovedEndpointsTests
         Assert.Contains("410", warning, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task A_crawl_reports_missing_comments_in_its_result_once_for_the_run()
+    {
+        using var client = NewClient(new SearchOnlyHandler { CommentsGone = true });
+        var crawler = new ConfluenceCrawler(client, new ConfluenceDocumentRenderer());
+
+        var result = await crawler.CrawlAsync(
+            new ConfluenceSeed(ConfluenceSeedKind.Space, "PR"),
+            "https://x.atlassian.net",
+            DateTimeOffset.UnixEpoch,
+            new ConfluenceCrawlOptions(MaxDepth: 0, MaxPages: 10));
+
+        // The pages still index; the gap is in the result, not only in the progress log.
+        Assert.Equal(["42", "43"], result.Nodes.Select(n => n.PageId));
+        var warning = Assert.Single(result.Warnings);
+        Assert.Contains("2 page(s) (42, 43)", warning, StringComparison.Ordinal);
+        Assert.Contains("410", warning, StringComparison.Ordinal);
+    }
+
     private sealed class SearchOnlyHandler : HttpMessageHandler
     {
         public bool SearchGoneToo { get; init; }
+
+        public bool CommentsGone { get; init; }
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -83,8 +104,17 @@ public class ConfluenceRemovedEndpointsTests
                 return Answer(HttpStatusCode.Gone, "{\"statusCode\":410}");
             }
 
-            return Answer(HttpStatusCode.OK, HttpUtility.ParseQueryString(uri.Query)["cql"] switch
+            var cql = HttpUtility.ParseQueryString(uri.Query)["cql"] ?? string.Empty;
+            if (CommentsGone && cql.StartsWith("type = comment", StringComparison.Ordinal))
             {
+                return Answer(HttpStatusCode.Gone, "{\"statusCode\":410}");
+            }
+
+            return Answer(HttpStatusCode.OK, cql switch
+            {
+                _ when cql.Contains("space = ", StringComparison.Ordinal) =>
+                    """{"results":[{"id":"42","title":"The page"},{"id":"43","title":"Child"}]}""",
+                "id = 43" => """{"results":[{"id":"43","title":"Child","type":"page","body":{"view":{"value":"<p>x</p>"}}}]}""",
                 "id = 42" => """
                     {"results":[{"id":"42","title":"The page","type":"page","space":{"key":"PR"},
                      "version":{"number":7,"when":"2026-12-28T10:00:00.000Z"},
@@ -92,7 +122,7 @@ public class ConfluenceRemovedEndpointsTests
                      "children":{"page":{"results":[{"id":"43"}]}},
                      "body":{"view":{"value":"<a href='/wiki/spaces/PR/pages/44/x'>x</a>"}}}]}
                     """,
-                "type = comment AND container = 42" => """
+                "type = comment AND container = 42 ORDER BY created asc" => """
                     {"results":[
                      {"id":"c1","history":{"createdBy":{"displayName":"Ann"},"createdDate":"2026-12-01T10:00:00.000Z"},
                       "extensions":{"location":"inline","inlineProperties":{"originalSelection":"the passage"},"resolution":{"status":"resolved"}},

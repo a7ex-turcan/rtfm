@@ -14,6 +14,30 @@ Each released version also appears as a
 `vX.Y.Z` tag runs the release workflow, which publishes the NuGet packages and
 mirrors the matching section below into the release notes.
 
+## [1.14.1] - 2026-12-29
+
+### Fixed
+- **Confluence pages can be pulled again.** Atlassian removed the REST v1
+  endpoints that `rtfm confluence` used to read a page and its comments (they
+  answer `410 Gone`), so `index` and `watch` failed for every page. Both are now
+  read through the search endpoint, which returns the same data. **If you use the
+  Confluence integration, upgrade: 1.14.0 and earlier can no longer index it.**
+- **Notes anchored to a Confluence page, Jira ticket, or Azure DevOps work item
+  now show up on that document's search hits.** The anchor was treated as a file
+  path (`confluence://42` became `d:/some/folder/confluence:/42`), so it never
+  matched. This also affected corrections recorded by resolving a contradiction.
+  Notes saved by an earlier version keep the broken anchor: remove them and add
+  them again.
+- **`rtfm confluence watch --once` exits with code 1 when something could not be
+  brought up to date.** It used to exit 0 even if every changed page failed.
+- **Comments that can't be read are reported** at the end of
+  `rtfm confluence index`. They used to be dropped silently.
+
+### Changed
+- **Replies to Confluence comments are indexed too**, and a page's comments are
+  in date order. Pages indexed earlier pick this up the next time they are
+  indexed.
+
 ## [1.14.0] - 2026-11-04
 
 ### Added
