@@ -568,7 +568,10 @@ internal static class ConfluenceCommand
                     continue;
                 }
 
-                var comments = await client.FetchCommentsAsync(page.Id, cancellationToken).ConfigureAwait(false);
+                var comments = await client.FetchCommentsAsync(
+                    page.Id,
+                    message => Ui.Err.MarkupLine($"[yellow]{stamp}[/]  {Ui.E(message)}"),
+                    cancellationToken).ConfigureAwait(false);
                 var rendered = renderer.Render(page, comments, config.BaseUrl, now);
                 var n = await ingestor.IngestDocumentAsync(
                     ConfluenceSource.Key(page.Id), rendered.Markdown, rendered.Title, rendered.ModifiedAt, project, now, cancellationToken).ConfigureAwait(false);

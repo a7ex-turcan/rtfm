@@ -64,12 +64,20 @@ public sealed partial class ConfluenceClient : IDisposable
         }
     }
 
-    /// <summary>Pulls one page by id with its rendered body, hierarchy, and version. GET only.</summary>
+    /// <summary>
+    /// Pulls one page by id with its rendered body, hierarchy, and version. GET only.
+    ///
+    /// <para><b>Read through search, not <c>/rest/api/content/{id}</c>.</b> Confluence
+    /// Cloud removed the v1 single-content endpoints (<c>410 Gone</c>, first seen
+    /// 2026-12-29); <c>/rest/api/content/search</c> still answers and returns the
+    /// same content shape for the same <c>expand</c>. No match means the page does
+    /// not exist or the caller may not see it.</para>
+    /// </summary>
     /// <exception cref="ConfluenceException">Auth failure, not-found, or any non-success HTTP status.</exception>
     public async Task<ConfluencePage> FetchPageAsync(string pageId, CancellationToken cancellationToken = default)
     {
         var id = pageId.Trim();
-        var url = $"rest/api/content/{Uri.EscapeDataString(id)}?expand={PageExpand}";
+        var url = $"rest/api/content/search?cql={Uri.EscapeDataString($"id = {id}")}&expand={PageExpand}&limit=1";
 
         HttpResponseMessage response;
         try
@@ -100,7 +108,10 @@ public sealed partial class ConfluenceClient : IDisposable
             try
             {
                 using var doc = JsonDocument.Parse(body);
-                return Parse(doc.RootElement, id);
+                var results = GetArray(doc.RootElement, "results");
+                return results.Count > 0
+                    ? Parse(results[0], id)
+                    : throw new ConfluenceException($"page {id} not found (or you lack permission to view it)");
             }
             catch (JsonException ex)
             {
@@ -334,55 +345,27 @@ public sealed partial class ConfluenceClient : IDisposable
     private const int MaxCommentsPerPage = 200;
 
     /// <summary>
-    /// Pulls a page's comments — both inline (text-anchored) and footer (general)
-    /// — GET only, paginated. Inline comments carry the highlighted passage they
-    /// annotate (<see cref="ConfluenceComment.AnchorText"/>). A failure returns
-    /// what was gathered; comments are additive, never a reason to fail the page.
+    /// Pulls a page's comments, inline (text-anchored) and footer (general), with
+    /// their replies. GET only, cursor-paged. Inline comments carry the highlighted
+    /// passage they annotate (<see cref="ConfluenceComment.AnchorText"/>). Comments
+    /// are additive, never a reason to fail the page, so a failure returns what was
+    /// gathered, but it is reported through <paramref name="warn"/>: the removed
+    /// <c>/child/comment</c> endpoint used to drop every comment without a word.
     /// </summary>
-    public async Task<IReadOnlyList<ConfluenceComment>> FetchCommentsAsync(string pageId, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<ConfluenceComment>> FetchCommentsAsync(
+        string pageId,
+        Action<string>? warn = null,
+        CancellationToken cancellationToken = default)
     {
-        var comments = new List<ConfluenceComment>();
-        var start = 0;
+        var id = pageId.Trim();
+        var found = await SearchByCursorAsync<ValueTuple<ConfluenceComment>>(
+            $"rest/api/content/search?cql={Uri.EscapeDataString($"type = comment AND container = {id}")}&expand={CommentExpand}&limit=100",
+            MaxCommentsPerPage,
+            item => new ValueTuple<ConfluenceComment>(ParseComment(item)),
+            warn is null ? null : message => warn($"comments of page {id}: {message}"),
+            cancellationToken).ConfigureAwait(false);
 
-        try
-        {
-            while (comments.Count < MaxCommentsPerPage)
-            {
-                var limit = Math.Min(100, MaxCommentsPerPage - comments.Count);
-                var url = $"rest/api/content/{Uri.EscapeDataString(pageId.Trim())}/child/comment?expand={CommentExpand}&limit={limit}&start={start}";
-
-                using var response = await _http.GetAsync(url, cancellationToken).ConfigureAwait(false);
-                if (!response.IsSuccessStatusCode)
-                {
-                    break;
-                }
-
-                using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false));
-                var page = GetArray(doc.RootElement, "results");
-                if (page.Count == 0)
-                {
-                    break;
-                }
-
-                foreach (var item in page)
-                {
-                    comments.Add(ParseComment(item));
-                }
-
-                if (page.Count < limit)
-                {
-                    break;
-                }
-
-                start += limit;
-            }
-        }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
-        {
-            // Best-effort — return the comments gathered so far.
-        }
-
-        return comments;
+        return found.Select(f => f.Item1).ToList();
     }
 
     internal static ConfluenceComment ParseComment(JsonElement root)
